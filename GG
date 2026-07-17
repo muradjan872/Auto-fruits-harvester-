@@ -1,0 +1,350 @@
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local HarvestFruit = ReplicatedStorage.RemoteEvents.HarvestFruit
+local SellItems = ReplicatedStorage.RemoteEvents.SellItems
+local ClientPlants = workspace:WaitForChild("ClientPlants")
+local Players = game:GetService("Players")
+local myId = Players.LocalPlayer.UserId
+
+local MAX_INVENTORY = 240
+local harvesting = false
+local inventoryCount = 0
+local getAuto, getLoop, getAutoSell
+local statusLabel, inventoryLabel
+
+local function sellAll()
+    statusLabel.Text = "Selling..."
+    statusLabel.TextColor3 = Color3.fromRGB(250, 204, 21)
+    local ok, result = pcall(function() return SellItems:InvokeServer("SellAll") end)
+    inventoryCount = 0
+    inventoryLabel.Text = "🎒 0 / " .. MAX_INVENTORY
+    inventoryLabel.TextColor3 = Color3.fromRGB(34, 197, 94)
+    statusLabel.Text = ok and (result or "Sold!") or "Sell failed!"
+    statusLabel.TextColor3 = ok and Color3.fromRGB(34, 197, 94) or Color3.fromRGB(239, 68, 68)
+    task.wait(1)
+end
+
+local function doHarvest()
+    if harvesting then return end
+    harvesting = true
+
+    local queue = {}
+    for _, stalk in ipairs(ClientPlants:GetChildren()) do
+        if tostring(stalk:GetAttribute("OwnerUserId")) == tostring(myId) then
+            for _, child in ipairs(stalk:GetChildren()) do
+                if child.Name == "Fruit" then
+                    local fullUuid = child:GetAttribute("Uuid")
+                    if fullUuid then
+                        local baseUuid, index = fullUuid:match("(.+):regrow:(%d+)")
+                        if baseUuid and index then
+                            table.insert(queue, {
+                                GrowthAnchorIndex = tonumber(index),
+                                Uuid = baseUuid
+                            })
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if #queue == 0 then
+        statusLabel.Text = "No fruits found!"
+        statusLabel.TextColor3 = Color3.fromRGB(239, 68, 68)
+        harvesting = false
+        return
+    end
+
+    statusLabel.Text = "Collected " .. #queue
+    statusLabel.TextColor3 = Color3.fromRGB(250, 204, 21)
+
+    local harvested = 0
+    for i = 1, #queue do
+        local data = queue[i]
+
+        if inventoryCount >= MAX_INVENTORY then
+            if getAutoSell() then
+                sellAll()
+            else
+                statusLabel.Text = "Full! Sell to continue... " .. i .. "/" .. #queue
+                statusLabel.TextColor3 = Color3.fromRGB(239, 68, 68)
+                while inventoryCount >= MAX_INVENTORY do
+                    task.wait(1)
+                end
+                statusLabel.Text = "Resuming..."
+                statusLabel.TextColor3 = Color3.fromRGB(250, 204, 21)
+            end
+        end
+
+        HarvestFruit:FireServer({{
+            GrowthAnchorIndex = data.GrowthAnchorIndex,
+            Uuid = data.Uuid
+        }})
+        harvested += 1
+        inventoryCount += 1
+        inventoryLabel.Text = "🎒 " .. inventoryCount .. " / " .. MAX_INVENTORY
+        inventoryLabel.TextColor3 = inventoryCount >= MAX_INVENTORY
+            and Color3.fromRGB(239, 68, 68) or Color3.fromRGB(34, 197, 94)
+        statusLabel.Text = i .. " / " .. #queue
+        statusLabel.TextColor3 = Color3.fromRGB(34, 197, 94)
+        task.wait(0.03)
+    end
+
+    statusLabel.Text = "Done! " .. harvested .. " harvested"
+    statusLabel.TextColor3 = Color3.fromRGB(34, 197, 94)
+    harvesting = false
+end
+
+-- GUI
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "HarvestGUI"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = Players.LocalPlayer.PlayerGui
+
+local showBtn = Instance.new("TextButton")
+showBtn.Size = UDim2.new(0, 34, 0, 34)
+showBtn.Position = UDim2.new(0, 8, 0.5, 0)
+showBtn.BackgroundColor3 = Color3.fromRGB(34, 197, 94)
+showBtn.Text = "🌿"
+showBtn.TextSize = 16
+showBtn.Font = Enum.Font.GothamBold
+showBtn.BorderSizePixel = 0
+showBtn.Visible = false
+showBtn.ZIndex = 10
+showBtn.Parent = screenGui
+Instance.new("UICorner", showBtn).CornerRadius = UDim.new(1, 0)
+
+local main = Instance.new("Frame")
+main.Size = UDim2.new(0, 200, 0, 230)
+main.Position = UDim2.new(0.5, -100, 0.5, -115)
+main.BackgroundColor3 = Color3.fromRGB(13, 13, 18)
+main.BorderSizePixel = 0
+main.ZIndex = 2
+main.Parent = screenGui
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 10)
+local stroke = Instance.new("UIStroke", main)
+stroke.Color = Color3.fromRGB(34, 197, 94)
+stroke.Thickness = 1.2
+
+local titleBar = Instance.new("Frame")
+titleBar.Size = UDim2.new(1, 0, 0, 34)
+titleBar.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
+titleBar.BorderSizePixel = 0
+titleBar.ZIndex = 3
+titleBar.Parent = main
+Instance.new("UICorner", titleBar).CornerRadius = UDim.new(0, 10)
+local patch = Instance.new("Frame")
+patch.Size = UDim2.new(1, 0, 0.5, 0)
+patch.Position = UDim2.new(0, 0, 0.5, 0)
+patch.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
+patch.BorderSizePixel = 0
+patch.ZIndex = 3
+patch.Parent = titleBar
+
+local titleLbl = Instance.new("TextLabel")
+titleLbl.Size = UDim2.new(1, -40, 1, 0)
+titleLbl.Position = UDim2.new(0, 10, 0, 0)
+titleLbl.BackgroundTransparency = 1
+titleLbl.Text = "🌿 Harvest Bot"
+titleLbl.TextColor3 = Color3.fromRGB(34, 197, 94)
+titleLbl.TextSize = 13
+titleLbl.Font = Enum.Font.GothamBold
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+titleLbl.ZIndex = 4
+titleLbl.Parent = titleBar
+
+local hideBtn = Instance.new("TextButton")
+hideBtn.Size = UDim2.new(0, 22, 0, 22)
+hideBtn.Position = UDim2.new(1, -28, 0.5, -11)
+hideBtn.BackgroundColor3 = Color3.fromRGB(239, 68, 68)
+hideBtn.Text = "−"
+hideBtn.TextColor3 = Color3.new(1,1,1)
+hideBtn.TextSize = 16
+hideBtn.Font = Enum.Font.GothamBold
+hideBtn.BorderSizePixel = 0
+hideBtn.ZIndex = 5
+hideBtn.Parent = titleBar
+Instance.new("UICorner", hideBtn).CornerRadius = UDim.new(1, 0)
+
+local content = Instance.new("Frame")
+content.Size = UDim2.new(1, -16, 1, -42)
+content.Position = UDim2.new(0, 8, 0, 38)
+content.BackgroundTransparency = 1
+content.ZIndex = 3
+content.Parent = main
+local layout = Instance.new("UIListLayout", content)
+layout.Padding = UDim.new(0, 4)
+layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+
+inventoryLabel = Instance.new("TextLabel")
+inventoryLabel.Size = UDim2.new(1, 0, 0, 18)
+inventoryLabel.BackgroundTransparency = 1
+inventoryLabel.Text = "🎒 0 / " .. MAX_INVENTORY
+inventoryLabel.TextColor3 = Color3.fromRGB(34, 197, 94)
+inventoryLabel.TextSize = 12
+inventoryLabel.Font = Enum.Font.GothamBold
+inventoryLabel.TextXAlignment = Enum.TextXAlignment.Center
+inventoryLabel.LayoutOrder = 1
+inventoryLabel.ZIndex = 4
+inventoryLabel.Parent = content
+
+statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, 0, 0, 14)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Text = "Idle"
+statusLabel.TextColor3 = Color3.fromRGB(100, 100, 120)
+statusLabel.TextSize = 10
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextXAlignment = Enum.TextXAlignment.Center
+statusLabel.LayoutOrder = 2
+statusLabel.ZIndex = 4
+statusLabel.Parent = content
+
+local function makeBtn(text, bg, tc, order)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, 0, 0, 30)
+    b.BackgroundColor3 = bg
+    b.Text = text
+    b.TextColor3 = tc
+    b.TextSize = 11
+    b.Font = Enum.Font.GothamBold
+    b.BorderSizePixel = 0
+    b.LayoutOrder = order
+    b.ZIndex = 4
+    b.Parent = content
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
+    return b
+end
+
+local harvestBtn = makeBtn("⚡ Harvest Now", Color3.fromRGB(34,197,94), Color3.new(1,1,1), 3)
+local sellBtn    = makeBtn("💰 Sell Now",    Color3.fromRGB(234,179,8), Color3.new(0,0,0), 4)
+
+local function createToggle(label, desc, order)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 34)
+    row.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
+    row.BorderSizePixel = 0
+    row.LayoutOrder = order
+    row.ZIndex = 4
+    row.Parent = content
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 7)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -52, 0, 16)
+    lbl.Position = UDim2.new(0, 8, 0, 4)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = label
+    lbl.TextColor3 = Color3.fromRGB(215, 215, 225)
+    lbl.TextSize = 11
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.ZIndex = 5
+    lbl.Parent = row
+
+    local dsc = Instance.new("TextLabel")
+    dsc.Size = UDim2.new(1, -52, 0, 12)
+    dsc.Position = UDim2.new(0, 8, 0, 19)
+    dsc.BackgroundTransparency = 1
+    dsc.Text = desc
+    dsc.TextColor3 = Color3.fromRGB(75, 75, 95)
+    dsc.TextSize = 9
+    dsc.Font = Enum.Font.Gotham
+    dsc.TextXAlignment = Enum.TextXAlignment.Left
+    dsc.ZIndex = 5
+    dsc.Parent = row
+
+    local tog = Instance.new("TextButton")
+    tog.Size = UDim2.new(0, 36, 0, 20)
+    tog.Position = UDim2.new(1, -42, 0.5, -10)
+    tog.BackgroundColor3 = Color3.fromRGB(45, 45, 60)
+    tog.Text = ""
+    tog.BorderSizePixel = 0
+    tog.ZIndex = 5
+    tog.Parent = row
+    Instance.new("UICorner", tog).CornerRadius = UDim.new(1, 0)
+
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.new(0, 14, 0, 14)
+    knob.Position = UDim2.new(0, 3, 0.5, -7)
+    knob.BackgroundColor3 = Color3.new(1,1,1)
+    knob.BorderSizePixel = 0
+    knob.ZIndex = 6
+    knob.Parent = tog
+    Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+    local state = false
+    tog.MouseButton1Click:Connect(function()
+        state = not state
+        tog.BackgroundColor3 = state and Color3.fromRGB(34,197,94) or Color3.fromRGB(45,45,60)
+        knob.Position = state and UDim2.new(1,-17,0.5,-7) or UDim2.new(0,3,0.5,-7)
+    end)
+    return function() return state end
+end
+
+getAuto     = createToggle("Auto Harvest", "Every 30s", 5)
+getLoop     = createToggle("Loop",         "Repeats after finishing", 6)
+getAutoSell = createToggle("Auto Sell",    "Sells at 240", 7)
+
+harvestBtn.MouseButton1Click:Connect(function() task.spawn(doHarvest) end)
+sellBtn.MouseButton1Click:Connect(function() task.spawn(sellAll) end)
+hideBtn.MouseButton1Click:Connect(function() main.Visible = false showBtn.Visible = true end)
+
+local showDragging = false
+showBtn.MouseButton1Click:Connect(function()
+    if not showDragging then
+        main.Visible = true
+        showBtn.Visible = false
+    end
+end)
+
+task.spawn(function()
+    while task.wait(1) do
+        if getAuto() and not harvesting then
+            doHarvest()
+            if not getLoop() then task.wait(30) end
+        end
+    end
+end)
+
+local dragging, dragStart, frameStart = false, nil, nil
+titleBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        frameStart = main.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
+    end
+end)
+
+local showDragStart, showFrameStart = nil, nil
+showBtn.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+        showDragging = true
+        showDragStart = input.Position
+        showFrameStart = showBtn.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then showDragging = false end
+        end)
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement
+    or input.UserInputType == Enum.UserInputType.Touch then
+        if dragging then
+            local d = input.Position - dragStart
+            main.Position = UDim2.new(frameStart.X.Scale, frameStart.X.Offset + d.X, frameStart.Y.Scale, frameStart.Y.Offset + d.Y)
+        end
+        if showDragging then
+            local d = input.Position - showDragStart
+            showBtn.Position = UDim2.new(showFrameStart.X.Scale, showFrameStart.X.Offset + d.X, showFrameStart.Y.Scale, showFrameStart.Y.Offset + d.Y)
+        end
+    end
+end)
